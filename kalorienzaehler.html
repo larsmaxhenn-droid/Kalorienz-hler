@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kalorienzähler</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:#f2f4f7;color:#1c1f24;padding-bottom:90px}
+header{background:#16a34a;color:#fff;padding:18px 16px;padding-top:max(18px,env(safe-area-inset-top))}
+h1{margin:0;font-size:20px}
+.wrap{padding:14px;max-width:560px;margin:auto}
+.card{background:#fff;border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px #0001}
+.big{font-size:38px;font-weight:700}
+.bar{height:12px;background:#e5e7eb;border-radius:8px;overflow:hidden;margin-top:10px}
+.bar>div{height:100%;background:#16a34a;width:0;transition:width .3s}
+.bar.over>div{background:#dc2626}
+button,select,input{font:inherit}
+.btn{width:100%;padding:14px;border:0;border-radius:12px;background:#16a34a;color:#fff;font-weight:600;font-size:16px;margin-top:8px}
+.btn.sec{background:#e5e7eb;color:#1c1f24}
+input,select{width:100%;padding:12px;border:1px solid #d1d5db;border-radius:10px;margin-top:6px;background:#fff}
+img#pic{width:100%;border-radius:12px;display:none;margin-bottom:10px;max-height:300px;object-fit:cover}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1}
+.item{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #eee}
+.item:last-child{border:0}
+.item small{color:#6b7280;display:block}
+.x{background:none;border:0;color:#dc2626;font-size:20px;padding:4px 10px}
+.hint{font-size:13px;color:#6b7280}
+.fab{position:fixed;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:calc(100% - 28px);max-width:532px}
+#modal{display:none;position:fixed;inset:0;background:#0008;z-index:5;overflow:auto}
+#modal .card{margin:30px 14px;max-width:532px;margin-left:auto;margin-right:auto}
+</style>
+</head>
+<body>
+<header><h1>🥗 Kalorienzähler</h1></header>
+<div class="wrap">
+  <div class="card">
+    <div class="hint">Heute</div>
+    <div><span class="big" id="sum">0</span> / <span id="goal">2000</span> kcal</div>
+    <div class="bar" id="bar"><div></div></div>
+    <div class="hint" style="margin-top:8px">Tagesziel: <input id="goalIn" type="number" style="width:110px;display:inline;padding:6px"> kcal</div>
+  </div>
+  <div class="card"><b>Mahlzeiten</b><div id="list"></div></div>
+  <div class="card">
+    <b>KI-Erkennung (optional)</b>
+    <div class="hint">Eigener OpenAI-API-Key, wird nur lokal im Browser gespeichert. Ohne Key wählst du das Essen manuell aus.</div>
+    <input id="key" type="password" placeholder="sk-…">
+  </div>
+</div>
+
+<input type="file" id="file" accept="image/*" capture="environment" hidden>
+<button class="btn fab" onclick="file.click()">📷 Essen fotografieren</button>
+
+<div id="modal"><div class="card">
+  <img id="pic">
+  <div id="status" class="hint"></div>
+  <button class="btn" id="aiBtn" onclick="analyse()">🤖 Mit KI erkennen</button>
+  <label class="hint" style="display:block;margin-top:12px">Lebensmittel</label>
+  <select id="food" onchange="calc()"></select>
+  <input id="name" placeholder="Name (frei änderbar)">
+  <div class="row">
+    <div><label class="hint">Menge (g/ml)</label><input id="grams" type="number" value="100" oninput="calc()"></div>
+    <div><label class="hint">Kalorien (kcal)</label><input id="kcal" type="number"></div>
+  </div>
+  <button class="btn" onclick="save()">Hinzufügen</button>
+  <button class="btn sec" onclick="closeM()">Abbrechen</button>
+</div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+// kcal pro 100 g
+const DB={"Apfel":52,"Banane":89,"Brot (Vollkorn)":250,"Brötchen":280,"Butter":741,"Ei (gekocht)":155,"Käse (Gouda)":356,"Joghurt":61,"Milch":64,"Haferflocken":372,
+"Reis (gekocht)":130,"Nudeln (gekocht)":158,"Kartoffeln (gekocht)":77,"Pommes":312,"Pizza":266,"Burger":295,"Döner":215,"Hähnchenbrust":165,"Rindfleisch":250,"Schweinefleisch":242,
+"Lachs":208,"Salat":15,"Tomate":18,"Gurke":15,"Karotte":41,"Brokkoli":34,"Schokolade":546,"Kekse":480,"Chips":536,"Eis":207,"Kuchen":350,"Cola":42,"Bier":43,"Orangensaft":45,"Nüsse (Mix)":607,"Olivenöl":884,"Wurst (Salami)":430,"Müsli":370,"Sonstiges (manuell)":0};
+const S=JSON.parse(localStorage.getItem('kc')||'{}');
+const today=()=>new Date().toISOString().slice(0,10);
+let log=S.log||{},goal=S.goal||2000,img=null;
+const persist=()=>localStorage.setItem('kc',JSON.stringify({log,goal}));
+$('food').innerHTML=Object.keys(DB).map(k=>`<option>${k}</option>`).join('');
+$('key').value=localStorage.getItem('kckey')||'';
+$('key').onchange=e=>localStorage.setItem('kckey',e.target.value.trim());
+$('goalIn').value=goal;
+$('goalIn').onchange=e=>{goal=+e.target.value||2000;persist();render()};
+function render(){
+  const l=log[today()]||[];const s=l.reduce((a,b)=>a+b.kcal,0);
+  $('sum').textContent=s;$('goal').textContent=goal;
+  $('bar').firstElementChild.style.width=Math.min(100,s/goal*100)+'%';
+  $('bar').classList.toggle('over',s>goal);
+  $('list').innerHTML=l.length?l.map((m,i)=>`<div class="item"><div>${esc(m.name)}<small>${m.grams} g · ${m.time}</small></div><div><b>${m.kcal}</b> kcal<button class="x" onclick="del(${i})">×</button></div></div>`).join(''):'<div class="hint" style="padding:10px 0">Noch nichts eingetragen.</div>';
+}
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function del(i){log[today()].splice(i,1);persist();render()}
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=new FileReader();
+  r.onload=()=>{const im=new Image();im.onload=()=>{
+    const m=800,sc=Math.min(1,m/Math.max(im.width,im.height));
+    const c=document.createElement('canvas');c.width=im.width*sc;c.height=im.height*sc;
+    c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    img=c.toDataURL('image/jpeg',.8);$('pic').src=img;$('pic').style.display='block';
+    $('status').textContent='';$('aiBtn').style.display=$('key').value?'block':'none';
+    $('food').selectedIndex=0;$('grams').value=100;$('name').value=$('food').value;calc();
+    $('modal').style.display='block';
+  };im.src=r.result};r.readAsDataURL(f);e.target.value='';
+};
+function calc(){
+  const n=$('food').value;
+  if(document.activeElement===$('food'))$('name').value=n;
+  $('kcal').value=Math.round(DB[n]*$('grams').value/100);
+}
+async function analyse(){
+  $('status').textContent='⏳ Analysiere Bild…';
+  try{
+    const r=await fetch('https://api.openai.com/v1/chat/completions',{method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+$('key').value},
+      body:JSON.stringify({model:'gpt-4o-mini',response_format:{type:'json_object'},messages:[{role:'user',content:[
+        {type:'text',text:'Erkenne die Mahlzeit auf dem Foto. Schätze Gewicht in Gramm und Gesamtkalorien. Antworte nur als JSON: {"name":"deutscher Name","grams":Zahl,"kcal":Zahl}'},
+        {type:'image_url',image_url:{url:img}}]}]})});
+    const j=await r.json();if(!r.ok)throw new Error(j.error?.message||r.status);
+    const d=JSON.parse(j.choices[0].message.content);
+    $('name').value=d.name;$('grams').value=Math.round(d.grams);$('kcal').value=Math.round(d.kcal);
+    $('status').textContent='✅ Schätzung – bitte prüfen und ggf. anpassen.';
+  }catch(e){$('status').textContent='❌ '+e.message}
+}
+function save(){
+  const k=+$('kcal').value;if(!k&&k!==0)return;
+  (log[today()]=log[today()]||[]).push({name:$('name').value||'Mahlzeit',grams:+$('grams').value,kcal:k,time:new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})});
+  persist();render();closeM();
+}
+function closeM(){$('modal').style.display='none'}
+render();
+</script>
+</body>
+</html>
